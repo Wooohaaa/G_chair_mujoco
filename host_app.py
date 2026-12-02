@@ -74,8 +74,15 @@ state = {
     'manual_disp': None,   # 手动测试：设为 [6缸位移mm] 时绕过映射直接输出
     'recover_from': None,  # 恢复遥测时的起始缸位移，用于限速回接避免跳变
     'zero_mm': load_zero(),  # 逐缸中位偏移(mm)，补偿机械零位不一致
+    'homing': False,       # 机械归零模式：暂停 50Hz 二进制帧，允许低速相对点动找底端
+    'ramp_target': None,   # 平滑升至中位 / 安全停靠落底的目标位移(mm)
+    'ramp_speed': 20.0,    # 软启动/停靠速度 (mm/s)
+    'min_bot_mm': -55.0,   # 遥测运行底端软限位(mm)，留余量防撞底报 oL（停靠落底不受此限）
+    'max_top_mm': 55.0,    # 顶端软限位(mm)，留充足余量防撞顶触发伺服 oL 过载掉落
+    'max_accel': 200.0,    # 遥测缸加速度上限(mm/s^2)，抑制急停/换向电流尖峰防 oL（0=关闭）
 }
 _state_lock = threading.Lock()
+_ser_lock = threading.Lock()
 _rec_log = []
 _status_log = []   # monitor 模式：记录 ESP32 $ 状态帧
 
@@ -113,6 +120,21 @@ ser = None
 wifi_sock = None
 monitor_sock = None
 _rx_buf = b''
+
+
+def send_esp32_text(text):
+    """发送文本调试/归零指令到 ESP32（串口或 WiFi UDP）。"""
+    payload = (text.strip() + '\n').encode('ascii', 'ignore')
+    if monitor_sock is not None:
+        monitor_sock.sendto(payload, (state.get('esp32_ip', '192.168.1.50'),
+                                      state.get('esp32_udp', 4125)))
+    elif wifi_sock is not None:
+        wifi_sock.sendto(payload, (state.get('esp32_ip', '192.168.1.50'),
+                                   state.get('esp32_udp', 4125)))
+    elif ser and ser.is_open:
+        with _ser_lock:
+            ser.write(payload)
+            ser.flush()
 
 
 NUM_AXES = 6   # 6 缸固定帧长，与固件一致
@@ -201,6 +223,7 @@ def status_rx_loop(port):
 def pipeline_loop(args, motion, rx, sim):
     have_signal = False
     _last_sig = None
+    _prev_vel = np.zeros(6)
     next_t = time.time()
     with _state_lock:
         state['params'] = motion.get_params()
@@ -231,6 +254,35 @@ def pipeline_loop(args, motion, rx, sim):
                     state['tele_stale'] = 0.0
             _last_sig = sig
 
+        # 归零模式：暂停 50Hz 二进制帧，由固件执行 #R/#RA/#S 低速相对点动
+        if state.get('homing'):
+            with _state_lock:
+                if state['hw']['frames'] > 0:
+                    cur_mm = [(float(x) - 19200) * 0.005 for x in state['hw']['cur']]
+                    state['disp_mm'] = cur_mm
+                state['speed'] = [0.0] * 6
+                state['frames'] += 1
+            next_t += DT
+            time.sleep(max(0, next_t - time.time()))
+            continue
+
+        # 平滑软启动 / 安全停靠落底：按 ramp_speed (默认 20mm/s) 渐变到目标位姿
+        ramp_tgt = state.get('ramp_target')
+        if ramp_tgt is not None:
+            with _state_lock:
+                cur_base = np.array(
+                    state['manual_disp'] if state['manual_disp'] is not None else state['disp_mm'],
+                    dtype=float)
+                tgt_arr = np.array(ramp_tgt, dtype=float)
+                step = max(float(state.get('ramp_speed', 20.0)), 1.0) * DT
+                delta = tgt_arr - cur_base
+                if np.max(np.abs(delta)) <= step:
+                    cur_base = tgt_arr
+                    state['ramp_target'] = None
+                else:
+                    cur_base = cur_base + np.sign(delta) * np.minimum(np.abs(delta), step)
+                state['manual_disp'] = [float(x) for x in cur_base]
+
         # 手动姿态测试优先：一旦设置就保持，直到 Web 点"恢复遥测"清空
         manual = state.get('manual_disp')
         if manual is not None:
@@ -249,14 +301,30 @@ def pipeline_loop(args, motion, rx, sim):
                 else:
                     disp = np.array(rec, dtype=float) + np.sign(delta) * np.minimum(
                         np.abs(delta), step)
-        lim = np.clip(disp, -95, 95)
+        top_lim = float(state.get('max_top_mm', 55.0))
+        # 正常遥测运动受上下双向软限位 + 加速度限幅保护；手动停靠/回接允许到达 -95mm
+        if manual is None and state.get('recover_from') is None:
+            bot_lim = float(state.get('min_bot_mm', -55.0))
+            lim = np.clip(disp, bot_lim, top_lim)
+            max_a = float(state.get('max_accel', 200.0))
+            if max_a > 0:
+                prev_arr = np.array(state['disp_mm'], dtype=float)
+                cur_v = (lim - prev_arr) / DT
+                dv_max = max_a * DT
+                _prev_vel = _prev_vel + np.clip(cur_v - _prev_vel, -dv_max, dv_max)
+                lim = np.clip(prev_arr + _prev_vel * DT, bot_lim, top_lim)
+        else:
+            _prev_vel = np.zeros(6)
+            lim = np.clip(disp, -95.0, top_lim)
 
-        # 实机帧叠加逐缸中位偏移：0mm 遥测 => 机械水平位（各缸零位不同）
-        real_mm = np.clip(lim + np.array(state['zero_mm']), -95, 95)
+        # 实机帧叠加逐缸中位偏移：0mm 遥测 => 机械水平位（各缸零位不同），同时受顶端软限位保护
+        bot_real = float(state.get('min_bot_mm', -55.0)) if (manual is None and state.get('recover_from') is None) else -95.0
+        real_mm = np.clip(lim + np.array(state['zero_mm']), bot_real, top_lim)
         if args.mode == 'real' and args.output == 'wifi' and wifi_sock is not None:
             wifi_sock.sendto(build_frame(real_mm), (args.esp32_ip, args.esp32_udp))
         elif args.mode == 'real' and ser and ser.is_open:
-            ser.write(build_frame(real_mm))
+            with _ser_lock:
+                ser.write(build_frame(real_mm))
         elif sim is not None:
             sim.command_displacement(lim, DT)
             sim.step()
@@ -318,10 +386,103 @@ async def ws_handler(websocket):
             cmd = d.get('cmd')
             if cmd == 'esp32_cmd':
                 text = str(d.get('text', '')).strip()
-                if text and monitor_sock is not None:
-                    monitor_sock.sendto((text + '\n').encode(),
-                                        (state.get('esp32_ip', '192.168.1.50'),
-                                         state.get('esp32_udp', 4125)))
+                if text:
+                    send_esp32_text(text)
+            elif cmd == 'homing_jog':
+                axis = d.get('axis')
+                try:
+                    mm = float(d.get('mm', 0.0))
+                except (TypeError, ValueError):
+                    mm = 0.0
+                if np.isfinite(mm) and 0 < abs(mm) <= 220:
+                    steps = int(round(mm / 0.005))
+                    with _state_lock:
+                        state['homing'] = True
+                        state['ramp_target'] = None
+                    if axis == 'all':
+                        send_esp32_text('#RA%d' % steps)
+                    elif isinstance(axis, int) and 0 <= axis < 6:
+                        send_esp32_text('#R%d,%d' % (axis, steps))
+            elif cmd == 'homing_stop':
+                with _state_lock:
+                    state['homing'] = True
+                    state['ramp_target'] = None
+                send_esp32_text('#S')
+            elif cmd == 'homing_set_bottom':
+                send_esp32_text('#Z0')
+                with _state_lock:
+                    state['homing'] = False
+                    state['ramp_target'] = None
+                    state['manual_disp'] = [-95.0] * 6
+                    state['recover_from'] = None
+                    state['hw']['cur'] = [0] * 6
+                    state['hw']['tgt'] = [0] * 6
+            elif cmd == 'homing_set_center':
+                send_esp32_text('#ZM')
+                with _state_lock:
+                    state['homing'] = False
+                    state['ramp_target'] = None
+                    state['manual_disp'] = [0.0] * 6
+                    state['recover_from'] = None
+                    state['hw']['cur'] = [19200] * 6
+                    state['hw']['tgt'] = [19200] * 6
+            elif cmd == 'set_top_limit':
+                try:
+                    mm = float(d.get('mm', 55.0))
+                except (TypeError, ValueError):
+                    mm = 55.0
+                if np.isfinite(mm):
+                    mm = float(np.clip(mm, 10.0, 95.0))
+                    with _state_lock:
+                        state['max_top_mm'] = mm
+                    send_esp32_text('#TOP%.1f' % mm)
+            elif cmd == 'set_safety_limits':
+                with _state_lock:
+                    if 'top' in d:
+                        try:
+                            v = float(d['top'])
+                            if np.isfinite(v):
+                                state['max_top_mm'] = float(np.clip(v, 10.0, 95.0))
+                                send_esp32_text('#TOP%.1f' % state['max_top_mm'])
+                        except (TypeError, ValueError):
+                            pass
+                    if 'bot' in d:
+                        try:
+                            v = float(d['bot'])
+                            if np.isfinite(v):
+                                state['min_bot_mm'] = float(np.clip(v, -95.0, -10.0))
+                        except (TypeError, ValueError):
+                            pass
+                    if 'accel' in d:
+                        try:
+                            v = float(d['accel'])
+                            if np.isfinite(v):
+                                state['max_accel'] = float(np.clip(v, 0.0, 2000.0))
+                        except (TypeError, ValueError):
+                            pass
+            elif cmd == 'homing_exit':
+                send_esp32_text('#HX')
+                with _state_lock:
+                    state['homing'] = False
+                    state['ramp_target'] = None
+            elif cmd in ('rise_neutral', 'park_bottom'):
+                if state.get('homing'):
+                    send_esp32_text('#HX')
+                target = [0.0] * 6 if cmd == 'rise_neutral' else [-95.0] * 6
+                with _state_lock:
+                    if state['manual_disp'] is not None:
+                        cur_mm = [float(np.clip(x, -95.0, 95.0))
+                                  for x in state['manual_disp']]
+                    elif state['hw']['frames'] > 0:
+                        cur_mm = [float(np.clip((c - 19200) * 0.005, -95.0, 95.0))
+                                  for c in state['hw']['cur']]
+                    else:
+                        cur_mm = list(state['disp_mm'])
+                    state['homing'] = False
+                    state['manual_disp'] = cur_mm
+                    state['ramp_target'] = target
+                    state['ramp_speed'] = 20.0
+                    state['recover_from'] = None
             elif cmd == 'param':
                 with _state_lock:
                     gains = {k: d[k] for k in ('roll', 'pitch', 'yaw', 'sway',
@@ -399,21 +560,29 @@ async def ws_handler(websocket):
                         # 监控模式：同步到 ESP32 RAM；用户点 Web 的"保存零位"再写 NVS
                         if state['mode'] == 'monitor' and monitor_sock is not None:
                             for i, mm in enumerate(vals):
-                                steps = int(round(19200 + mm / 0.005))
+                                steps = int(round(mm / 0.005))
                                 monitor_sock.sendto(
                                     ('#Z%d,%d\n' % (i, steps)).encode(),
                                     (state.get('esp32_ip', '192.168.1.50'),
                                      state.get('esp32_udp', 4125)))
             elif cmd in ('estop', 'neutral_all'):
+                if state.get('homing'):
+                    send_esp32_text('#HX')
                 if state['mode'] == 'monitor' and monitor_sock is not None:
                     monitor_sock.sendto(b'#N\n',
                                         (state.get('esp32_ip', '192.168.1.50'),
                                          state.get('esp32_udp', 4125)))
                 with _state_lock:
+                    state['homing'] = False
+                    state['ramp_target'] = None
                     state['manual_disp'] = [0] * 6
                     state['recover_from'] = None
             elif cmd == 'release':
+                if state.get('homing'):
+                    send_esp32_text('#HX')
                 with _state_lock:
+                    state['homing'] = False
+                    state['ramp_target'] = None
                     if state['manual_disp'] is not None:
                         state['recover_from'] = list(state['manual_disp'])
                     state['manual_disp'] = None
@@ -581,6 +750,10 @@ async def main_async(args):
         print('[mock] 本机合成遥测')
 
     if args.mode == 'real' and args.output == 'serial':
+        # 实机模式启动默认保持底端停靠 (-95mm)，若检测到固件已在非底端运行则保持当前位置防突跳
+        with _state_lock:
+            state['manual_disp'] = [-95.0] * 6
+            state['disp_mm'] = [-95.0] * 6
         port = args.serial
         if not port:
             ports = sorted(glob.glob('/dev/ttyUSB*') + glob.glob('/dev/ttyACM*'))
@@ -594,6 +767,18 @@ async def main_async(args):
                 print('[serial] %s' % port)
                 with _state_lock:
                     state['connected'] = True
+                # 等首帧状态回传(最多0.5s)同步初始保持位，并立即下发顶端软限位 #TOP
+                t_wait = time.time()
+                while time.time() - t_wait < 0.5 and state['hw']['frames'] == 0:
+                    time.sleep(0.02)
+                with _state_lock:
+                    if state['hw']['frames'] > 0:
+                        top_l = float(state.get('max_top_mm', 55.0))
+                        init_mm = [float(np.clip((c - 19200) * 0.005, -95.0, top_l))
+                                   for c in state['hw']['cur']]
+                        state['manual_disp'] = init_mm
+                        state['disp_mm'] = list(init_mm)
+                send_esp32_text('#TOP%.1f' % float(state.get('max_top_mm', 55.0)))
             except Exception as e:
                 print('[serial] 打开 %s 失败: %s — 继续运行但 Web 会告警未连接' % (port, e))
                 ser = None

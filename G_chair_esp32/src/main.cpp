@@ -23,8 +23,8 @@
 // 无法驱动 6 个缸。改为 1MHz 硬件定时器中断里直接翻转 GPIO 产生脉冲：
 // 每轴独立的 next_at / period_us，最小 39us，最大 4000us，与原减速曲线一致。
 struct Stepper {
-    volatile long current = CENTER_POS_STEPS;
-    volatile long target  = CENTER_POS_STEPS;
+    volatile long current = 0;   // 上电前手动置于物理最底端 = 0 步 (-96mm)，与原 Mega/FlyPT 一致
+    volatile long target  = 0;
     volatile int  dir = 1;
     volatile bool running = false;
     volatile uint32_t period_us = SAMPLE_PERIOD_US;
@@ -37,6 +37,9 @@ struct Stepper {
 };
 
 static Stepper axes[NUM_AXES];
+static volatile bool homing_mode = false;    // 归零模式：屏蔽二进制帧与看门狗，允许无行程钳位低速相对点动
+static bool homed = true;                    // 上电即位于手动置底零点 (0 步)，启用顶端软限位保护
+static long softMaxSteps = SOFT_MAX_POS_STEPS;  // 顶端软限位（步），防止撞顶触发伺服 oL 报警
 #ifdef USE_WIFI
 static Preferences nvs;
 static long neutralOffset[NUM_AXES] = {0};   // 逐缸中位偏移(步)，NVS 保存
@@ -70,8 +73,13 @@ void IRAM_ATTR step_isr() {
             s.current = s.target;
             s.running = false;
         } else {
-            long p = labs(diff) > 0 ? (long)(SAMPLE_PERIOD_US / labs(diff))
-                                     : (long)MAX_PULSE_PERIOD_US;
+            long p;
+            if (homing_mode) {
+                p = (long)(HOMING_SPEED_US * 2UL);   // 400us = 12.5mm/s 安全低速归零
+            } else {
+                p = labs(diff) > 0 ? (long)(SAMPLE_PERIOD_US / labs(diff))
+                                   : (long)MAX_PULSE_PERIOD_US;
+            }
             if (p < (long)MIN_PULSE_PERIOD_US) p = MIN_PULSE_PERIOD_US;
             if (p > (long)MAX_PULSE_PERIOD_US) p = MAX_PULSE_PERIOD_US;
             s.period_us = (uint32_t)p;
@@ -129,9 +137,10 @@ static void move_axis(int i, long target) {
     if (diff == 0) { if (s.running) step_stop(s); return; }
 
     s.dir = diff > 0 ? 1 : -1;
-    digitalWrite(s.pin_dir, s.dir > 0 ? HIGH : LOW);
+    digitalWrite(s.pin_dir, s.dir > 0 ? DIR_UP_LEVEL : DIR_DOWN_LEVEL);
 
-    long p = SAMPLE_PERIOD_US / labs(diff);
+    long p = homing_mode ? (long)(HOMING_SPEED_US * 2UL)
+                         : (long)(SAMPLE_PERIOD_US / labs(diff));
     if (p < (long)MIN_PULSE_PERIOD_US) p = MIN_PULSE_PERIOD_US;
     if (p > (long)MAX_PULSE_PERIOD_US) p = MAX_PULSE_PERIOD_US;
     set_period(s, (uint32_t)p);
@@ -141,11 +150,12 @@ static void move_axis(int i, long target) {
 
 static long neutral_steps(int i) {
 #ifdef USE_WIFI
-    return CENTER_POS_STEPS + neutralOffset[i];
+    long tgt = CENTER_POS_STEPS + neutralOffset[i];
 #else
     (void)i;
-    return CENTER_POS_STEPS;
+    long tgt = CENTER_POS_STEPS;
 #endif
+    return max(0L, min(softMaxSteps, tgt));
 }
 
 static void enable_drivers(bool on) {
@@ -159,11 +169,10 @@ static void enable_drivers(bool on) {
 static void go_neutral() {
     for (int i = 0; i < NUM_AXES; i++) {
         axes[i].limitLatch = 0;   // 回中位时清除限位锁存，允许自由运动
+        long tgt = neutral_steps(i);
+        move_axis(i, tgt);
 #ifdef USE_WIFI
-        move_axis(i, CENTER_POS_STEPS + neutralOffset[i]);
-        lastCmdSteps[i] = CENTER_POS_STEPS + neutralOffset[i];
-#else
-        move_axis(i, CENTER_POS_STEPS);
+        lastCmdSteps[i] = tgt;
 #endif
     }
 }
@@ -182,7 +191,7 @@ void wifi_autopilot_apply(float disp_mm[NUM_AXES]) {
     for (int i = 0; i < NUM_AXES; i++) {
         long target = CENTER_POS_STEPS + neutralOffset[i]
                     + (long)lroundf(disp_mm[i] / 0.005f);
-        target = max(0L, min((long)MAX_POS_STEPS, target));
+        target = max(0L, min(softMaxSteps, target));
         long delta = target - lastCmdSteps[i];
         delta = max(-440L, min(440L, delta));
         lastCmdSteps[i] += delta;
@@ -226,13 +235,18 @@ void parse_byte(uint8_t b) {   // wifi_udp.h 在 USE_WIFI 模式下 extern 引�
         frame[byte_idx / 2] = acc;
         byte_idx++;
         if (byte_idx >= NUM_AXES * 2) {
+            if (homing_mode) {
+                // 归零模式中忽略上位机二进制帧，防止覆盖低速落底点动
+                header_count = 0; byte_idx = 0;
+                return;
+            }
             for (int i = 0; i < NUM_AXES; i++) {
                 long target = (long)(frame[i] / MAP_DIVISOR);
 #ifdef USE_WIFI
                 target += neutralOffset[i];   // WiFi 模式：叠加已保存的逐缸零位
                 lastCmdSteps[i] = target;
 #endif
-                if (target > MAX_POS_STEPS) target = MAX_POS_STEPS;
+                if (target > softMaxSteps) target = softMaxSteps;
                 if (target < 0) target = 0;
                 move_axis(i, target);
             }
@@ -250,7 +264,7 @@ void setup() {
     nvs.begin("gchair", false);
     for (int i = 0; i < NUM_AXES; i++) {
         neutralOffset[i] = nvs.getLong(("z" + String(i)).c_str(), 0);
-        lastCmdSteps[i] = CENTER_POS_STEPS + neutralOffset[i];
+        lastCmdSteps[i] = 0;
     }
 #endif
     pinMode(PIN_ENABLE, OUTPUT);
@@ -285,10 +299,118 @@ void handle_text_cmd(const String &c) {
     if (c == "#H") {
         Serial.println("CMD: #T=selftest  #N=neutral  #E=enable  #D=disable");
         Serial.println("     #J<axis>,<steps> e.g. #J0,300 (=+1.5mm on axis0)");
+        Serial.println("     #R<axis>,<steps> / #RA<steps> = low-speed homing jog (unclamped)");
+        Serial.println("     #S=homing stop  #Z0=set bottom(0)  #ZM=set center(19200)  #HX=exit homing");
         Serial.println("     #V=version/build info");
 #ifdef USE_WIFI
         Serial.println("WiFi: #A=autopilot on  #B=hold  #Z<axis>,<steps>  #ZS=save");
 #endif
+    } else if (c == "#Z0") {
+        // 标定当前位置为机械底端零点 (0 步 = -96mm)
+        for (int i = 0; i < NUM_AXES; i++) {
+            step_stop(axes[i]);
+            axes[i].current = 0;
+            axes[i].target = 0;
+            axes[i].limitLatch = 0;
+#ifdef USE_WIFI
+            lastCmdSteps[i] = 0;
+#endif
+        }
+#ifdef USE_WIFI
+        autopilotOn = false;
+#endif
+        homing_mode = false;
+        homed = true;
+        selftest_active = false;
+        manual_hold_until = millis() + 30000UL;   // 给上位机 30s 接管，防看门狗猛拉回 19200
+        last_frame_ms = millis();
+        Serial.println("OK zero=bottom (0 steps)");
+    } else if (c == "#ZM") {
+        // 标定当前位置为机械中位 (19200 步 = 0mm)
+        for (int i = 0; i < NUM_AXES; i++) {
+            step_stop(axes[i]);
+            axes[i].current = CENTER_POS_STEPS;
+            axes[i].target = CENTER_POS_STEPS;
+            axes[i].limitLatch = 0;
+#ifdef USE_WIFI
+            lastCmdSteps[i] = CENTER_POS_STEPS;
+#endif
+        }
+        homing_mode = false;
+        homed = true;
+        selftest_active = false;
+        manual_hold_until = 0;
+        last_frame_ms = millis();
+        Serial.println("OK zero=center (19200 steps)");
+    } else if (c.startsWith("#TOP")) {
+        // 设置顶端软限位（相对中位 mm，范围 10..95mm，默认 80mm）
+        float mm = c.substring(4).toFloat();
+        if (mm >= 10.0f && mm <= 95.0f) {
+            softMaxSteps = CENTER_POS_STEPS + (long)lroundf(mm / 0.005f);
+            if (softMaxSteps > MAX_POS_STEPS) softMaxSteps = MAX_POS_STEPS;
+            Serial.printf("OK soft top=%.1fmm (%ld steps)\n", mm, softMaxSteps);
+        } else {
+            Serial.println("ERR format: #TOP<10..95>");
+        }
+    } else if (c == "#S") {
+        // 归零模式立即停止所有轴，保持 homing_mode 防看门狗拉回
+        for (int i = 0; i < NUM_AXES; i++) {
+            step_stop(axes[i]);
+            axes[i].target = axes[i].current;
+        }
+        Serial.println("OK stop");
+    } else if (c == "#HX") {
+        for (int i = 0; i < NUM_AXES; i++) {
+            step_stop(axes[i]);
+            axes[i].target = axes[i].current;
+        }
+        homing_mode = false;
+        last_frame_ms = millis();
+        Serial.println("OK homing exit");
+    } else if (c.startsWith("#RA")) {
+        // 全 6 缸低速相对归零点动（不钳位行程）
+        long steps = c.substring(3).toInt();
+        if (steps != 0) {
+#ifdef USE_WIFI
+            autopilotOn = false;
+#endif
+            homing_mode = true;
+            selftest_active = false;
+            enable_drivers(true); enabled = true;
+            for (int i = 0; i < NUM_AXES; i++) {
+                axes[i].limitLatch = 0;
+                long tgt = axes[i].current + steps;
+                if (homed && steps > 0 && tgt > softMaxSteps) tgt = softMaxSteps;
+                move_axis(i, tgt);
+            }
+            Serial.printf("OK rel all %ld steps (%.2fmm)\n", steps, steps * 0.005);
+        } else {
+            Serial.println("ERR format: #RA<steps>");
+        }
+    } else if (c.startsWith("#R")) {
+        // 单轴低速相对归零点动（不钳位行程）：#R<axis>,<steps>
+        int comma = c.indexOf(',');
+        if (comma > 2) {
+            int axis = c.substring(2, comma).toInt();
+            long steps = c.substring(comma + 1).toInt();
+            if (axis >= 0 && axis < NUM_AXES) {
+#ifdef USE_WIFI
+                autopilotOn = false;
+#endif
+                homing_mode = true;
+                selftest_active = false;
+                enable_drivers(true); enabled = true;
+                axes[axis].limitLatch = 0;
+                long tgt = axes[axis].current + steps;
+                if (homed && steps > 0 && tgt > softMaxSteps) tgt = softMaxSteps;
+                move_axis(axis, tgt);
+                Serial.printf("OK rel axis%d %ld steps (%.2fmm)\n", axis, steps, steps * 0.005);
+            } else {
+                Serial.println("ERR axis 0..5");
+            }
+        } else {
+            Serial.println("ERR format: #R<axis>,<steps>");
+        }
     } else if (c == "#V") {
         Serial.printf("FW %s | axes=%d divisor=%.9f center=%ld max=%ld steps\n",
                       FW_VERSION, NUM_AXES, (double)MAP_DIVISOR,
@@ -328,12 +450,21 @@ void handle_text_cmd(const String &c) {
             int axis = c.substring(2, comma).toInt();
             long off = c.substring(comma + 1).toInt();
             if (axis >= 0 && axis < NUM_AXES) {
-                neutralOffset[axis] = off;
-                Serial.printf("OK axis%d neutral offset=%ld steps\n", axis, off);
+                long minOff = -CENTER_POS_STEPS;
+                long maxOff = softMaxSteps - CENTER_POS_STEPS;
+                long clamped = max(minOff, min(maxOff, off));
+                neutralOffset[axis] = clamped;
+                if (clamped != off) {
+                    Serial.printf("OK axis%d neutral offset=%ld steps (clamped from %ld)\n",
+                                  axis, clamped, off);
+                } else {
+                    Serial.printf("OK axis%d neutral offset=%ld steps\n", axis, clamped);
+                }
             } else Serial.println("ERR axis 0..5");
         } else Serial.println("ERR format #Z<axis>,<steps>");
 #endif
     } else if (c == "#N") {
+        homing_mode = false;
 #ifdef USE_WIFI
         autopilotOn = false;   // 回中必须先停自主，否则下一帧立刻覆盖
         manual_hold_until = millis() + 10000UL;
@@ -347,6 +478,7 @@ void handle_text_cmd(const String &c) {
         enable_drivers(true); enabled = true;
         Serial.println("OK enable");
     } else if (c == "#D") {
+        homing_mode = false;
         manual_hold_until = 0;
         selftest_active = false;   // 禁能时中止自检，避免继续空转脉冲
         enable_drivers(false); enabled = false;
@@ -363,7 +495,7 @@ void handle_text_cmd(const String &c) {
                 axes[axis].limitLatch = 0;   // 手动 jog 先清锁存
                 long base = neutral_steps(axis);
                 long target = base + steps;
-                target = max(0L, min((long)MAX_POS_STEPS, target));
+                target = max(0L, min(softMaxSteps, target));
                 move_axis(axis, target);
                 // 无上位机帧时，看门狗会在500ms后回中位；手动点动期间暂缓，
                 // 最多保持10s（安全上限），收到上位机帧/#N/#D 立即退出。
@@ -472,9 +604,9 @@ void loop() {
 
     selftest_loop();   // 非阻塞自检（保证 update_axis 持续运行）
 
-    // 自检 / 手动点动期间跳过看门狗（均不依赖上位机帧）
+    // 归零 / 自检 / 手动点动期间跳过看门狗（均不依赖上位机帧）
     bool manual_hold = (millis() < manual_hold_until);
-    if (!selftest_active && !manual_hold && enabled &&
+    if (!homing_mode && !selftest_active && !manual_hold && enabled &&
         millis() - last_frame_ms > WATCHDOG_MS) go_neutral();
 
     // 状态回传：每 50ms 发一帧文本，供调试面板实时显示。
@@ -491,7 +623,7 @@ void loop() {
             if (digitalRead(PIN_LIMIT[i]) == LOW) limitMask |= (1 << i);
             if (axes[i].limitLatch != 0) latchMask |= (1 << i);
         }
-        byte wd = (enabled && !selftest_active && millis() >= manual_hold_until &&
+        byte wd = (!homing_mode && enabled && !selftest_active && millis() >= manual_hold_until &&
                    (millis() - last_frame_ms > WATCHDOG_MS)) ? 1 : 0;
         // 一次写入，避免多次 Serial.print 造成 loop 阻塞（P0-2：保持脉冲计数准确）
         char buf[160];

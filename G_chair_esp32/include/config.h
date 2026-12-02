@@ -17,6 +17,8 @@
 #define XINGCHENG_MM        192.0f
 #define MAX_POS_STEPS       38400L      // 4ms 窗口内的步数上限
 #define CENTER_POS_STEPS    19200L
+// 顶端软限位：防电缸撞上机械限位块触发伺服 oL 过载报警掉落（默认 +55mm = 30200 步，留充足余量）
+#define SOFT_MAX_POS_STEPS  30200L
 // 修正原 .ino 的 1.7 近似误差：1.7 会让 0mm(16bit=32768) → 19275 步 = +0.37mm 偏置，
 // 且 ±95mm 顶到 ±96mm 钳位。精确除数 = 65535/38400 = **1.706640625**（务必写全精度）：
 // 历史上误写成 1.7078125（那不是 65535/38400），会造成中位 -0.065mm、满行程 -0.13mm 偏差。
@@ -33,6 +35,9 @@ static const uint8_t PIN_DIR[NUM_AXES]  = { 17, 18, 8, 9, 10, 11 };
 static const uint8_t PIN_LIMIT[NUM_AXES] = { 13, 14, 21, 47, 48, 38 };
 #define PIN_ENABLE          12
 #define ENABLE_ACTIVE_LOW   0           // 驱动器低电平使能
+// 方向脚极性：与原 Mega servoController.ino 一致（UP=LOW 抬高/伸出，DOWN=HIGH 落底/缩回）
+#define DIR_UP_LEVEL        LOW
+#define DIR_DOWN_LEVEL      HIGH
 
 // ==================== 安全 ====================
 #define WATCHDOG_MS         500         // 超过该时间无有效帧 -> 回中位
