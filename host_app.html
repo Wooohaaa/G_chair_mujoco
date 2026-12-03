@@ -60,9 +60,11 @@ header{display:flex;align-items:center;gap:16px;padding:12px 16px;background:rgb
 /* ---------- layout ---------- */
 .grid{display:grid;gap:14px;margin-top:14px}
 .g-top{grid-template-columns:minmax(330px,1.05fr) minmax(460px,1.7fr) minmax(300px,1fr)}
+.g-vis{grid-template-columns:repeat(2,minmax(0,1fr))}
 .g-mid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .g-mid .span2{grid-column:span 2}
-@media(max-width:1100px){.g-mid{grid-template-columns:1fr 1fr}.g-mid .span2{grid-column:span 1}}
+@media(max-width:1100px){.g-mid,.g-vis{grid-template-columns:1fr 1fr}.g-mid .span2{grid-column:span 1}}
+@media(max-width:960px){.g-vis{grid-template-columns:1fr}}
 @media(max-width:700px){.g-mid{grid-template-columns:1fr}}
 .pill,.src,.estop,.brand small,.brand h1{white-space:nowrap}
 header{flex-wrap:wrap}
@@ -137,6 +139,36 @@ header{flex-wrap:wrap}
 .axr .num{text-align:right}
 .plat{display:flex;justify-content:center;margin-top:6px}
 .plat svg{width:100%;max-width:260px;height:auto}
+
+/* ---------- 3D models ---------- */
+.vis-body{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(195px,.88fr);gap:12px;align-items:stretch}
+@media(max-width:640px){.vis-body{grid-template-columns:1fr}}
+.vis-canvas{width:100%;height:276px;display:block;border-radius:10px;background:radial-gradient(circle at 50% 35%,#141c29,#0b0f16);
+  border:1px solid var(--line);cursor:grab;touch-action:none}
+.vis-canvas:active{cursor:grabbing}
+.vis-gain{display:inline-flex;gap:3px;margin-left:auto}
+.vis-gain button{border:1px solid var(--line2);background:var(--panel2);color:var(--mut);border-radius:6px;
+  padding:2px 7px;font-size:10.5px;cursor:pointer}
+.vis-gain button.on{background:rgba(34,211,238,.18);border-color:var(--acc);color:var(--acc);font-weight:700}
+.vis-side{display:flex;flex-direction:column;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.car-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;font-size:12.5px;font-weight:700;
+  background:rgba(34,211,238,.12);border:1px solid rgba(34,211,238,.35);color:var(--acc)}
+.car-badge.warn{background:rgba(245,158,11,.13);border-color:rgba(245,158,11,.4);color:#fde68a}
+.car-badge.bad{background:rgba(244,63,94,.14);border-color:rgba(244,63,94,.42);color:#fecdd3}
+.car-desc{font-size:11.5px;color:var(--mut);line-height:1.45}
+.car-kv{display:grid;gap:5px;margin-top:auto;font-size:11.5px}
+.car-kv div{display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px dashed rgba(38,48,66,.7)}
+.car-kv div:last-child{border-bottom:0}
+.car-kv span{color:var(--dim)}
+.car-kv b{font-family:'JetBrains Mono','Cascadia Code',Consolas,monospace;color:var(--txt);font-weight:600}
+.seat-list{display:grid;gap:6px;margin-top:2px}
+.seat-row{display:grid;grid-template-columns:56px 1fr 56px;align-items:center;gap:7px;font-size:11.5px}
+.seat-row .sn{display:flex;align-items:center;gap:5px;color:var(--mut);white-space:nowrap}
+.seat-row .sn i{width:7px;height:7px;border-radius:50%;display:inline-block}
+.seat-row .sbar{height:7px;border-radius:4px;background:#0d121a;border:1px solid var(--line);position:relative;overflow:hidden}
+.seat-row .sbar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line2)}
+.seat-row .sbar b{position:absolute;top:0;bottom:0;border-radius:3px}
+.seat-row .sv{text-align:right;font-family:'JetBrains Mono','Cascadia Code',Consolas,monospace;font-size:11px}
 
 /* ---------- workflow ---------- */
 .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:0;position:relative}
@@ -287,6 +319,40 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;bac
     <div class="sep"></div>
     <h2 style="margin-bottom:4px"><i>⬡</i>俯视图<span class="tag">颜色 = 伸出量</span></h2>
     <div class="plat"><svg viewBox="0 0 260 214" id="plat"></svg></div>
+  </div>
+</div>
+
+<!-- ============ 3D MODELS ROW ============ -->
+<div class="grid g-vis">
+  <div class="card">
+    <h2><i>🚗</i>实时汽车姿态模型
+      <span class="vis-gain" id="visGain">
+        <button data-g="1">1×真实</button>
+        <button data-g="3">3×</button>
+        <button data-g="6" class="on">6×直观</button>
+        <button data-g="10">10×夸张</button>
+      </span>
+    </h2>
+    <div class="vis-body">
+      <canvas class="vis-canvas" id="carCanvas"></canvas>
+      <div class="vis-side" id="carTxt">
+        <div class="car-badge" id="carState">● 平稳巡航</div>
+        <div class="car-desc" id="carDesc">车身接近水平，等待遥测或演示输入。</div>
+        <div class="car-kv" id="carKv"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><i>💺</i>6 缸动感座椅模型<span class="tag">虚线框 = 0mm 中位 · 拖拽旋转</span></h2>
+    <div class="vis-body">
+      <canvas class="vis-canvas" id="seatCanvas"></canvas>
+      <div class="vis-side">
+        <div class="car-badge" id="seatState">● 座椅中位就绪</div>
+        <div class="seat-list" id="seatList"></div>
+        <div class="hint" style="margin-top:auto">灰套筒固定，彩杆随 6 缸行程大幅伸缩</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -621,6 +687,8 @@ function render(s){
   for(let i=0;i<6;i++){hist.tgt[i].push(s.disp_mm[i]);hist.act[i].push(cur[i]);
     if(hist.tgt[i].length>HIST){hist.tgt[i].shift();hist.act[i].shift();}}
   drawChart(top,bot);
+  drawCarModel(s,cur);
+  drawSeatModel(s,cur,top,bot);
 }
 function setPill(k,cls,txt){$('d'+k).className='dot '+cls;$('t'+k).textContent=txt;}
 
@@ -654,6 +722,438 @@ function drawChart(top,bot){
   x.setLineDash([]); x.globalAlpha=1; x.lineWidth=1.6;
   for(let i=0;i<6;i++){if(hidden.has(i))continue;x.strokeStyle=COLORS[i];x.beginPath();
     hist.tgt[i].forEach((v,k)=>k?x.lineTo(sx(k),Y(v)):x.moveTo(sx(k),Y(v)));x.stroke();}
+}
+
+/* ======================= 3D 汽车与 6 缸座椅模型 ======================= */
+let VIS_GAIN=6;
+const CAM_CAR={yaw:-0.62,pitch:0.28,defYaw:-0.62,defPitch:0.28};
+const CAM_SEAT={yaw:-0.56,pitch:0.26,defYaw:-0.56,defPitch:0.26};
+(function init3DCams(){
+  const redraw=()=>{
+    if(!S) return;
+    const cur=(S.hw?.frames>0&&S.hw?.cur)?S.hw.cur.map(mm):S.disp_mm;
+    drawCarModel(S,cur); drawSeatModel(S,cur,S.max_top_mm??95,S.min_bot_mm??-95);
+  };
+  $('visGain')?.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    VIS_GAIN=+b.dataset.g;
+    $('visGain').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+    redraw();
+  });
+  const bind=(id,cam)=>{
+    const el=$(id); if(!el) return;
+    let drag=false,lx=0,ly=0;
+    el.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;el.setPointerCapture(e.pointerId);});
+    el.addEventListener('pointermove',e=>{if(!drag)return;
+      cam.yaw+=(e.clientX-lx)*0.01; cam.pitch=clamp(cam.pitch+(e.clientY-ly)*0.008,-0.15,1.25);
+      lx=e.clientX; ly=e.clientY; redraw();});
+    const stop=()=>{drag=false;};
+    el.addEventListener('pointerup',stop); el.addEventListener('pointercancel',stop);
+    el.addEventListener('dblclick',()=>{cam.yaw=cam.defYaw;cam.pitch=cam.defPitch;redraw();});
+  };
+  bind('carCanvas',CAM_CAR); bind('seatCanvas',CAM_SEAT);
+
+  $('seatList').innerHTML=NAMES.map((n,i)=>`
+    <div class="seat-row">
+      <span class="sn"><i style="background:${COLORS[i]}"></i>${i} ${n}</span>
+      <div class="sbar"><b id="sb${i}" style="background:${COLORS[i]}"></b></div>
+      <span class="sv" id="sv${i}">+0.0mm</span>
+    </div>`).join('');
+})();
+
+function prepCanvas(id){
+  const cv=$(id),dpr=devicePixelRatio||1,w=cv.clientWidth||360,h=cv.clientHeight||276;
+  if(cv.width!==w*dpr||cv.height!==h*dpr){cv.width=w*dpr;cv.height=h*dpr;}
+  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
+  return {ctx,w,h};
+}
+function rotEuler(pt,roll,pitch,yaw){
+  let [x,y,z]=pt;
+  const cr=Math.cos(roll),sr=Math.sin(roll);
+  [x,z]=[x*cr-z*sr, x*sr+z*cr];
+  const cp=Math.cos(pitch),sp=Math.sin(pitch);
+  [y,z]=[y*cp-z*sp, y*sp+z*cp];
+  const cy=Math.cos(yaw),sy=Math.sin(yaw);
+  [x,y]=[x*cy-y*sy, x*sy+y*cy];
+  return [x,y,z];
+}
+function projCam(pt,cam,w,h,scale,cyOff=0){
+  let [x,y,z]=pt;
+  const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
+  const x1=x*cy-y*sy, y1=x*sy+y*cy;
+  const cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch);
+  const y2=y1*cp-z*sp, z2=y1*sp+z*cp;
+  const dist=5.0, f=dist/(dist-y2*0.46);
+  return [w/2+x1*scale*f, h/2+cyOff-z2*scale*f, y2];
+}
+function drawPoly3D(ctx,pts2d,fill,stroke,lw=1.4,dash=null){
+  ctx.save();
+  if(dash) ctx.setLineDash(dash);
+  ctx.beginPath(); pts2d.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])); ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke();}
+  ctx.restore();
+}
+function drawGrid3D(ctx,cam,w,h,scale,z0,cyOff){
+  ctx.strokeStyle='rgba(38,48,66,.65)'; ctx.lineWidth=1;
+  for(let k=-2;k<=2;k++){
+    const a=projCam([k*0.65,-1.3,z0],cam,w,h,scale,cyOff), b=projCam([k*0.65,1.3,z0],cam,w,h,scale,cyOff);
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    const c=projCam([-1.3,k*0.65,z0],cam,w,h,scale,cyOff), d=projCam([1.3,k*0.65,z0],cam,w,h,scale,cyOff);
+    ctx.beginPath();ctx.moveTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.stroke();
+  }
+}
+function drawArrow3D(ctx,p0,p1,color,label,lw=3,alpha=1,glow=false){
+  const dx=p1[0]-p0[0], dy=p1[1]-p0[1], len=Math.hypot(dx,dy);
+  if(len<5) return;
+  const ux=dx/len, uy=dy/len, hs=lw*2.8+3;
+  const cw=ctx.canvas.clientWidth||300, ch=ctx.canvas.clientHeight||276;
+  ctx.save();
+  ctx.globalAlpha=alpha;
+  if(glow){ctx.shadowColor=color;ctx.shadowBlur=10;}
+  ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=lw; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(p0[0],p0[1]); ctx.lineTo(p1[0]-ux*(hs*0.55),p1[1]-uy*(hs*0.55)); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(p1[0],p1[1]);
+  ctx.lineTo(p1[0]-ux*hs-uy*(hs*0.56), p1[1]-uy*hs+ux*(hs*0.56));
+  ctx.lineTo(p1[0]-ux*hs+uy*(hs*0.56), p1[1]-uy*hs-ux*(hs*0.56));
+  ctx.closePath(); ctx.fill();
+  if(label){
+    ctx.shadowBlur=0;
+    ctx.font=(glow?'700 11.5px':'600 10px')+' system-ui';
+    ctx.textAlign='center';
+    const lx=clamp(p1[0]+ux*12,26,cw-26), ly=clamp(p1[1]+uy*10+3,28,ch-8);
+    ctx.fillText(label,lx,ly);
+  }
+  ctx.restore();
+}
+function drawTurnArc3D(ctx,projFn,dir,active,strength,color,label){
+  // dir: +1 = 左转(从车头前弯向左), -1 = 右转(从车头前弯向右)
+  const cw=ctx.canvas.clientWidth||300, ch=ctx.canvas.clientHeight||276;
+  const pts=[];
+  const r=1.18, n=12;
+  const a0=Math.PI/2 + (dir>0?0.24:-0.24);
+  const span=(0.44 + (active?strength*0.30:0)) * (dir>0?1:-1);
+  for(let k=0;k<=n;k++){
+    const a=a0 + span*(k/n);
+    pts.push(projFn([Math.cos(a)*r, Math.sin(a)*r, -0.26]));
+  }
+  ctx.save();
+  ctx.globalAlpha=active?1:0.26;
+  if(active){ctx.shadowColor=color;ctx.shadowBlur=10;}
+  ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=active?4:2; ctx.lineCap='round';
+  ctx.beginPath(); pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])); ctx.stroke();
+  const p0=pts[n-1], p1=pts[n];
+  const dx=p1[0]-p0[0], dy=p1[1]-p0[1], len=Math.hypot(dx,dy)||1, ux=dx/len, uy=dy/len;
+  const hs=active?11:7.5;
+  ctx.beginPath();
+  ctx.moveTo(p1[0],p1[1]);
+  ctx.lineTo(p1[0]-ux*hs-uy*(hs*0.58), p1[1]-uy*hs+ux*(hs*0.58));
+  ctx.lineTo(p1[0]-ux*hs+uy*(hs*0.58), p1[1]-uy*hs-ux*(hs*0.58));
+  ctx.closePath(); ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.font=(active?'700 11.5px':'600 10px')+' system-ui';
+  ctx.textAlign='center';
+  const lx=clamp(p1[0]+ux*12,28,cw-28), ly=clamp(p1[1]+uy*10+3,28,ch-8);
+  ctx.fillText(label,lx,ly);
+  ctx.restore();
+}
+
+function estimatePoseFromCyl(cur){
+  const XY=[[0.78,-0.82],[-0.78,-0.82],[-0.98,0],[-0.78,0.82],[0.78,0.82],[0.98,0]];
+  const avg=cur.reduce((a,b)=>a+b,0)/6;
+  const rollRad=clamp(((cur[1]+cur[2]+cur[3])-(cur[0]+cur[4]+cur[5]))/3/95*0.55,-0.55,0.55);
+  const pitchRad=clamp(((cur[3]+cur[4])-(cur[0]+cur[1]))/2/95*0.52,-0.55,0.55);
+  return {XY,avg,rollRad,pitchRad};
+}
+
+function drawCarModel(s,cur){
+  const {ctx,w,h}=prepCanvas('carCanvas');
+  const scale=Math.min(w,h)*0.29, cyOff=18;
+  const p=s.pose||[0,0,0,0,0,0];
+  let roll=p[3]||0, pitch=p[4]||0, yaw=p[5]||0, heave=(p[2]||0)*1000, sway=(p[1]||0)*1000, surge=(p[0]||0)*1000;
+  const hasPose=Math.abs(roll)+Math.abs(pitch)+Math.abs(yaw)+Math.abs(heave)>0.002;
+  const est=estimatePoseFromCyl(cur);
+  // 按 VIS_GAIN 显著放大视觉动作（上限 ±38° 倾角 / ±42° 偏航 / ±0.42 升降）
+  const gAng=VIS_GAIN;
+  const visRoll=clamp((hasPose?roll:est.rollRad*0.35)*gAng,-0.66,0.66);
+  const visPitch=clamp((hasPose?pitch:est.pitchRad*0.35)*gAng,-0.66,0.66);
+  const visYaw=hasPose?clamp(yaw*Math.max(1.5,gAng*0.85),-0.72,0.72):0;
+  const visHeave=clamp((hasPose?heave:est.avg)/100*(0.28+gAng*0.14),-0.42,0.42);
+  const visSway=hasPose?clamp(sway/100*(0.2+gAng*0.08),-0.35,0.35):0;
+  const visSurge=hasPose?clamp(surge/100*(0.2+gAng*0.08),-0.35,0.35):0;
+
+  drawGrid3D(ctx,CAM_CAR,w,h,scale,-0.48,cyOff);
+
+  const G=v=>projCam(v,CAM_CAR,w,h,scale,cyOff);
+  // 水平基准参考虚线框（方便一眼对比倾斜幅度）
+  drawPoly3D(ctx,[[-0.50,-1.00,0],[0.50,-1.00,0],[0.50,1.00,0],[-0.50,1.00,0]]
+    .map(G),null,'rgba(148,163,184,.28)',1.1,[4,4]);
+
+  const rollDeg=(hasPose?roll*57.3:est.rollRad*57.3);
+  const pitchDeg=(hasPose?pitch*57.3:est.pitchRad*57.3);
+  const yawDeg=yaw*57.3;
+
+  // ====== 环绕车身 6 方向箭头（前 / 后 / 左 / 右 / 左转 / 右转）======
+  const fwdAmt=clamp((pitchDeg>0?pitchDeg/3:0)+(surge>0?surge/30:0),0,1);
+  const bakAmt=clamp((pitchDeg<0?-pitchDeg/3:0)+(surge<0?-surge/30:0),0,1);
+  const rgtAmt=clamp((rollDeg>0?rollDeg/3:0)+(sway>0?sway/30:0),0,1);
+  const lftAmt=clamp((rollDeg<0?-rollDeg/3:0)+(sway<0?-sway/30:0),0,1);
+  const turnLAmt=clamp(yawDeg>0?yawDeg/2.5:0,0,1);
+  const turnRAmt=clamp(yawDeg<0?-yawDeg/2.5:0,0,1);
+
+  const fwdOn=pitchDeg>0.5||surge>2, bakOn=pitchDeg<-0.5||surge<-2;
+  const rgtOn=rollDeg>0.5||sway>2, lftOn=rollDeg<-0.5||sway<-2;
+  const turnLOn=yawDeg>0.35, turnROn=yawDeg<-0.35;
+
+  // 前 / 后
+  drawArrow3D(ctx,G([0,1.05,-0.26]),G([0,1.45+(fwdOn?fwdAmt*0.42:0),-0.26]),
+    fwdOn?'#34d399':'#64748b',fwdOn?'前 · 加速':'前',fwdOn?4.2:2,fwdOn?1:0.28,fwdOn);
+  drawArrow3D(ctx,G([0,-1.05,-0.26]),G([0,-1.45-(bakOn?bakAmt*0.42:0),-0.26]),
+    bakOn?'#f43f5e':'#64748b',bakOn?'后 · 刹车':'后',bakOn?4.2:2,bakOn?1:0.28,bakOn);
+  // 左 / 右
+  drawArrow3D(ctx,G([-0.68,0,-0.26]),G([-1.12-(lftOn?lftAmt*0.42:0),0,-0.26]),
+    lftOn?'#22d3ee':'#64748b',lftOn?'← 左':'左',lftOn?4.2:2,lftOn?1:0.28,lftOn);
+  drawArrow3D(ctx,G([0.68,0,-0.26]),G([1.12+(rgtOn?rgtAmt*0.42:0),0,-0.26]),
+    rgtOn?'#22d3ee':'#64748b',rgtOn?'右 →':'右',rgtOn?4.2:2,rgtOn?1:0.28,rgtOn);
+  // 左转 / 右转（车头左右弯曲转向箭）
+  drawTurnArc3D(ctx,G, 1,turnLOn,turnLAmt,turnLOn?'#fbbf24':'#64748b','↺ 左转');
+  drawTurnArc3D(ctx,G,-1,turnROn,turnRAmt,turnROn?'#fbbf24':'#64748b','↻ 右转');
+
+  const P=v=>{
+    const r=rotEuler(v,visRoll,visPitch,visYaw);
+    return projCam([r[0]+visSway,r[1]+visSurge,r[2]+visHeave],CAM_CAR,w,h,scale,cyOff);
+  };
+
+  // 地面影子随车身投影偏移
+  drawPoly3D(ctx,[[-0.48,-0.98,-0.46],[0.48,-0.98,-0.46],[0.48,0.98,-0.46],[-0.48,0.98,-0.46]]
+    .map(v=>G([v[0]+visSway,v[1]+visSurge,v[2]])),'rgba(0,0,0,.48)',null);
+
+  const bL=-0.48,bR=0.48,bB=-1.00,bF=1.00,z0=-0.16,z1=0.16,z2=0.46;
+  const cL=-0.38,cR=0.38,cB=-0.54,cF=0.36;
+  const faces=[
+    {pts:[[bL,bB,z0],[bR,bB,z0],[bR,bB,z1],[bL,bB,z1]],fill:'rgba(14,116,144,.48)',st:'#38bdf8'},
+    {pts:[[bL,bF,z0],[bR,bF,z0],[bR,bF,z1*0.82],[bL,bF,z1*0.82]],fill:'rgba(14,116,144,.58)',st:'#38bdf8'},
+    {pts:[[bL,bB,z0],[bL,bF,z0],[bL,bF,z1*0.82],[bL,bB,z1]],fill:'rgba(34,211,238,.20)',st:'#22d3ee'},
+    {pts:[[bR,bB,z0],[bR,bF,z0],[bR,bF,z1*0.82],[bR,bB,z1]],fill:'rgba(34,211,238,.28)',st:'#22d3ee'},
+    {pts:[[bL,bB,z1],[bR,bB,z1],[bR,bF,z1*0.82],[bL,bF,z1*0.82]],fill:'rgba(56,189,248,.18)',st:'#38bdf8'},
+    {pts:[[cL,cB,z2],[cR,cB,z2],[cR,cF,z2],[cL,cF,z2]],fill:'rgba(56,189,248,.36)',st:'#7dd3fc'},
+    {pts:[[bL*0.92,cF+0.12,z1],[bR*0.92,cF+0.12,z1],[cR,cF,z2],[cL,cF,z2]],fill:'rgba(167,139,250,.32)',st:'#a78bfa'},
+    {pts:[[bL*0.92,cB-0.14,z1],[bR*0.92,cB-0.14,z1],[cR,cB,z2],[cL,cB,z2]],fill:'rgba(167,139,250,.24)',st:'#a78bfa'}
+  ];
+  faces.map(f=>{
+    const p2=f.pts.map(P);
+    return {...f,p2,depth:p2.reduce((a,q)=>a+q[2],0)/p2.length};
+  }).sort((a,b)=>a.depth-b.depth).forEach(f=>drawPoly3D(ctx,f.p2,f.fill,f.st,1.4));
+
+  // 四角悬架支柱（连接车身底盘到地面轮位，让俯仰和侧倾压缩/拉伸一眼可见！）
+  const wheelXY=[[-0.50,0.62],[0.50,0.62],[-0.50,-0.62],[0.50,-0.62]];
+  wheelXY.forEach(([wx,wy])=>{
+    const topW=P([wx,wy,z0]);
+    const botW=G([wx+visSway,wy+visSurge,-0.34]);
+    ctx.strokeStyle='#fbbf24';ctx.lineWidth=2.2;
+    ctx.beginPath();ctx.moveTo(botW[0],botW[1]);ctx.lineTo(topW[0],topW[1]);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(botW[0],botW[1],9,12,0,0,Math.PI*2);
+    ctx.fillStyle='#0f172a';ctx.fill();ctx.strokeStyle='#94a3b8';ctx.lineWidth=2;ctx.stroke();
+  });
+
+  // 前灯 & 刹车灯（点头制动时刹车灯高亮加粗）
+  const hl=[P([-0.38,bF,0.02]),P([-0.2,bF,0.02]),P([0.2,bF,0.02]),P([0.38,bF,0.02])];
+  ctx.strokeStyle='#fde047';ctx.lineWidth=3.5;
+  ctx.beginPath();ctx.moveTo(hl[0][0],hl[0][1]);ctx.lineTo(hl[1][0],hl[1][1]);
+  ctx.moveTo(hl[2][0],hl[2][1]);ctx.lineTo(hl[3][0],hl[3][1]);ctx.stroke();
+
+  const tl=[P([-0.40,bB,0.06]),P([-0.2,bB,0.06]),P([0.2,bB,0.06]),P([0.40,bB,0.06])];
+  ctx.strokeStyle=pitchDeg<-0.8?'#ff2d55':'#f43f5e';ctx.lineWidth=pitchDeg<-0.8?5.5:3;
+  ctx.beginPath();ctx.moveTo(tl[0][0],tl[0][1]);ctx.lineTo(tl[1][0],tl[1][1]);
+  ctx.moveTo(tl[2][0],tl[2][1]);ctx.lineTo(tl[3][0],tl[3][1]);ctx.stroke();
+
+  // 左上角倍率提示
+  ctx.fillStyle='rgba(148,163,184,.75)';ctx.font='600 10.5px Consolas,monospace';ctx.textAlign='left';
+  ctx.fillText(`视觉 ${VIS_GAIN}× · 箭头=前后/左右/转向`,10,18);
+
+  const tags=[];
+  if(s.homing) tags.push('机械归零模式');
+  else if(s.ramp_target) tags.push(s.ramp_target[0]<-50?'安全停靠落底':'平滑升至中位');
+  else if(s.manual_disp) tags.push('手动姿态控制');
+  else {
+    if(pitchDeg>0.8) tags.push('加速抬头');
+    else if(pitchDeg<-0.8) tags.push('制动点头');
+    if(rollDeg>0.8) tags.push('右倾');
+    else if(rollDeg<-0.8) tags.push('左倾');
+    if(yawDeg>0.5) tags.push('↺ 左转');
+    else if(yawDeg<-0.5) tags.push('↻ 右转');
+    if(heave>3) tags.push('悬架抬升');
+    else if(heave<-3) tags.push('悬架下沉');
+  }
+  const badge=$('carState');
+  const stateTxt=tags.length?tags.join(' + '):'平稳巡航';
+  badge.textContent='● '+stateTxt;
+  badge.className='car-badge'+(s.homing||Math.abs(rollDeg)>4||Math.abs(pitchDeg)>4?' warn':'');
+  $('carDesc').textContent=hasPose
+    ? `实时遥测（模型已 ${VIS_GAIN}× 放大，下方为真实值）：${Math.abs(pitchDeg)<0.6&&Math.abs(rollDeg)<0.6&&Math.abs(yawDeg)<0.5?'车身接近水平直行':
+        `${pitchDeg>=0.6?'加速抬头':pitchDeg<=-0.6?'刹车点头':'俯仰平稳'} · ${rollDeg>=0.6?'右倾':rollDeg<=-0.6?'左倾':'横向平稳'} · ${yawDeg>=0.4?'左转':yawDeg<=-0.4?'右转':'直行'}`}。`
+    : `当前按 6 缸行程反推等效姿态（视觉 ${VIS_GAIN}× 放大）。`;
+  $('carKv').innerHTML=`
+    <div><span>前后 Pitch</span><b>${pitchDeg>=0?'+':''}${pitchDeg.toFixed(2)}° ${pitchDeg>0.5?'(前·抬头)':pitchDeg<-0.5?'(后·点头)':''}</b></div>
+    <div><span>左右 Roll</span><b>${rollDeg>=0?'+':''}${rollDeg.toFixed(2)}° ${rollDeg>0.5?'(右)':rollDeg<-0.5?'(左)':''}</b></div>
+    <div><span>转向 Yaw</span><b>${yawDeg>=0?'+':''}${yawDeg.toFixed(2)}° ${yawDeg>0.35?'(↺ 左转)':yawDeg<-0.35?'(↻ 右转)':''}</b></div>
+    <div><span>升降 Heave</span><b>${(hasPose?heave:est.avg)>=0?'+':''}${(hasPose?heave:est.avg).toFixed(1)} mm</b></div>
+    <div><span>纵 / 横移</span><b>${surge.toFixed(1)} / ${sway.toFixed(1)} mm</b></div>`;
+}
+
+function drawSeatModel(s,cur,top,bot){
+  const {ctx,w,h}=prepCanvas('seatCanvas');
+  const scale=Math.min(w,h)*0.31, cyOff=32;
+  const est=estimatePoseFromCyl(cur);
+  const p=s.pose||[0,0,0,0,0,0];
+  const hasPose=Math.abs(p[3]||0)+Math.abs(p[4]||0)+Math.abs(p[2]||0)>0.002;
+  const gain=VIS_GAIN;
+  const cylSpan=Math.max(25,Math.min(95,Math.max(Math.abs(top),Math.abs(bot))));
+  const cylScale=0.44*clamp(0.45+gain*0.12,0.55,1.45);
+  const roll=clamp((hasPose?p[3]:est.rollRad*0.35)*gain,-0.62,0.62);
+  const pitch=clamp((hasPose?p[4]:est.pitchRad*0.35)*gain,-0.62,0.62);
+  const yaw=hasPose?clamp((p[5]||0)*Math.max(1.2,gain*0.7),-0.65,0.65):0;
+
+  const zBase=-0.88, zNeutral=0.08;
+  drawGrid3D(ctx,CAM_SEAT,w,h,scale,zBase-0.04,cyOff);
+
+  // 真实 Stewart 6-3 倒 V 形斜接布局：
+  // 3 个上支点中心: 支点A(0,1 后正中 270°), 支点B(2,3 左前 150°), 支点C(4,5 右前 30°)
+  // 每对两根电缸顶部汇聚在同一双耳支点(±9°), 底部向外斜张(±38°)成八字/倒V形
+  const D2R=Math.PI/180, Rb=1.06, Rp=0.64;
+  const pivotDeg=[270, 150, 30]; // 支点A(0,1), 支点B(2,3), 支点C(4,5)
+  // 0:右后(A右), 1:左后(A左), 2:左中(B后), 3:左前(B前), 4:右前(C前), 5:右中(C后)
+  const topDeg =[270+9, 270-9, 150+9, 150-9, 30+9, 30-9];
+  const baseDeg=[270+38,270-38,150+38,150-38,30+38,30-38];
+
+  const ptOn=(r,deg,z)=>[r*Math.cos(deg*D2R), r*Math.sin(deg*D2R), z];
+  const basePts=baseDeg.map(d=>ptOn(Rb,d,zBase));
+  const neutralPivots=pivotDeg.map(d=>ptOn(Rp,d,zNeutral));
+
+  // 上平台 3 支点及 6 个双耳铰点随 6 缸行程 + 姿态实时联动
+  const pivotZ=[0,1,2].map(g=>{
+    const pairAvg=(cur[g*2]+cur[g*2+1])*0.5;
+    return zNeutral+clamp((pairAvg/cylSpan)*cylScale,-0.58,0.58);
+  });
+  const avgTopZ=(pivotZ[0]+pivotZ[1]+pivotZ[2])/3;
+  const topPts=topDeg.map((d,i)=>{
+    const raw=ptOn(Rp,d,0);
+    const r=rotEuler(raw,roll,pitch,yaw);
+    const zCyl=zNeutral+clamp((cur[i]/cylSpan)*cylScale,-0.60,0.60);
+    return [r[0],r[1],zCyl*0.65+(avgTopZ+r[2])*0.35];
+  });
+  const pivotPts=[0,1,2].map(g=>[
+    (topPts[g*2][0]+topPts[g*2+1][0])*0.5,
+    (topPts[g*2][1]+topPts[g*2+1][1])*0.5,
+    (topPts[g*2][2]+topPts[g*2+1][2])*0.5
+  ]);
+
+  // 底座六边形铝型材框（按逆时针连接 6 个底座铰点：0→5→4→3→2→1）
+  const baseRing=[0,5,4,3,2,1];
+  drawPoly3D(ctx,baseRing.map(i=>projCam(basePts[i],CAM_SEAT,w,h,scale,cyOff)),
+    'rgba(15,23,42,.82)','#475569',2.0);
+  // 0mm 中位三角形虚线参考面
+  drawPoly3D(ctx,neutralPivots.map(v=>projCam(v,CAM_SEAT,w,h,scale,cyOff)),
+    null,'rgba(148,163,184,.34)',1.2,[4,4]);
+
+  // 6 根斜置电缸（固定长度黑外筒 + 白导套环 + 彩色伸缩活塞杆 → 顶部双耳支点）
+  const cylItems=basePts.map((bp,i)=>{
+    const tp=topPts[i];
+    const dx=tp[0]-bp[0], dy=tp[1]-bp[1], dz=tp[2]-bp[2];
+    const len=Math.hypot(dx,dy,dz)||1;
+    const sleeve=Math.min(0.56,len*0.76);
+    const collar=Math.min(sleeve+0.09,len*0.88);
+    const mid=[bp[0]+dx/len*sleeve,bp[1]+dy/len*sleeve,bp[2]+dz/len*sleeve];
+    const col=[bp[0]+dx/len*collar,bp[1]+dy/len*collar,bp[2]+dz/len*collar];
+    const pB=projCam(bp,CAM_SEAT,w,h,scale,cyOff);
+    const pM=projCam(mid,CAM_SEAT,w,h,scale,cyOff);
+    const pC=projCam(col,CAM_SEAT,w,h,scale,cyOff);
+    const pT=projCam(tp,CAM_SEAT,w,h,scale,cyOff);
+    return {i,pB,pM,pC,pT,depth:(pB[2]+pT[2])/2,mm:cur[i]};
+  }).sort((a,b)=>a.depth-b.depth);
+
+  cylItems.forEach(({i,pB,pM,pC,pT,mm:val})=>{
+    const warn=val>top||val<bot;
+    // 黑色粗外筒
+    ctx.strokeStyle='#1e293b';ctx.lineWidth=10;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(pB[0],pB[1]);ctx.lineTo(pM[0],pM[1]);ctx.stroke();
+    ctx.strokeStyle='#475569';ctx.lineWidth=2.2;
+    ctx.beginPath();ctx.moveTo(pB[0],pB[1]);ctx.lineTo(pM[0],pM[1]);ctx.stroke();
+    // 白色导套环（贴近实物）
+    ctx.strokeStyle='#cbd5e1';ctx.lineWidth=7.5;
+    ctx.beginPath();ctx.moveTo(pM[0],pM[1]);ctx.lineTo(pC[0],pC[1]);ctx.stroke();
+    // 彩色伸缩活塞杆
+    ctx.strokeStyle=warn?'#f43f5e':COLORS[i];ctx.lineWidth=4.2;
+    ctx.beginPath();ctx.moveTo(pC[0],pC[1]);ctx.lineTo(pT[0],pT[1]);ctx.stroke();
+    // 底部球铰 + 缸号与实时位移
+    ctx.fillStyle='#0b0f16';ctx.strokeStyle=COLORS[i];ctx.lineWidth=1.8;
+    ctx.beginPath();ctx.arc(pB[0],pB[1],3.5,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle=COLORS[i];ctx.font='700 10px Consolas,monospace';ctx.textAlign='center';
+    ctx.fillText(`#${i}`,pB[0],pB[1]+13);
+    ctx.fillStyle=warn?'#fda4af':'#e6e9ef';
+    ctx.fillText((val>=0?'+':'')+val.toFixed(0), (pC[0]+pT[0])*0.5, (pC[1]+pT[1])*0.5-6);
+  });
+
+  // 上平台三角形铝型材骨架（连接 3 组支点 A/B/C）
+  drawPoly3D(ctx,pivotPts.map(v=>projCam(v,CAM_SEAT,w,h,scale,cyOff)),
+    'rgba(34,211,238,.14)','#94a3b8',2.4);
+
+  // 3 个双耳支点座 + 橙色鱼眼轴套（0-1 / 2-3 / 4-5 成对汇聚点）
+  const pLabels=['0·1 支点','2·3 支点','4·5 支点'];
+  pivotPts.forEach((pv,g)=>{
+    const p2=projCam(pv,CAM_SEAT,w,h,scale,cyOff);
+    const e0=projCam(topPts[g*2],CAM_SEAT,w,h,scale,cyOff);
+    const e1=projCam(topPts[g*2+1],CAM_SEAT,w,h,scale,cyOff);
+    // 支点连接横销（橙色轴套）
+    ctx.strokeStyle='#f97316';ctx.lineWidth=5.5;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(e0[0],e0[1]);ctx.lineTo(e1[0],e1[1]);ctx.stroke();
+    ctx.fillStyle='#fb923c';ctx.strokeStyle='#0b0f16';ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.arc(p2[0],p2[1],4.5,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#fdba74';ctx.font='700 9.5px system-ui';ctx.textAlign='center';
+    ctx.fillText(pLabels[g],p2[0],p2[1]-9);
+  });
+
+  // 赛车座椅模型（坐在上平台铝型材框中心并跟随整体倾角）
+  const Spt=v=>{
+    const r=rotEuler(v,roll,pitch,yaw);
+    return projCam([r[0],r[1],r[2]+avgTopZ],CAM_SEAT,w,h,scale,cyOff);
+  };
+  // 中间矩形座椅铝型材安装架
+  drawPoly3D(ctx,[[-0.36,-0.32,0.01],[0.36,-0.32,0.01],[0.36,0.34,0.01],[-0.36,0.34,0.01]].map(Spt),
+    'rgba(148,163,184,.16)','#cbd5e1',2);
+  const seatFaces=[
+    {pts:[[-0.28,-0.22,0.04],[0.28,-0.22,0.04],[0.28,0.28,0.04],[-0.28,0.28,0.04]],fill:'rgba(56,189,248,.34)',st:'#7dd3fc'},
+    {pts:[[-0.28,-0.22,0.14],[0.28,-0.22,0.14],[0.28,0.28,0.14],[-0.28,0.28,0.14]],fill:'rgba(14,165,233,.46)',st:'#38bdf8'},
+    {pts:[[-0.25,-0.22,0.14],[0.25,-0.22,0.14],[0.20,-0.36,0.80],[-0.20,-0.36,0.80]],fill:'rgba(99,102,241,.48)',st:'#a78bfa'},
+    {pts:[[-0.28,-0.22,0.14],[-0.28,0.26,0.14],[-0.25,-0.22,0.48]],fill:'rgba(167,139,250,.32)',st:'#a78bfa'},
+    {pts:[[0.28,-0.22,0.14],[0.28,0.26,0.14],[0.25,-0.22,0.48]],fill:'rgba(167,139,250,.32)',st:'#a78bfa'},
+    {pts:[[-0.12,-0.36,0.80],[0.12,-0.36,0.80],[0.10,-0.38,1.00],[-0.10,-0.38,1.00]],fill:'rgba(244,114,182,.45)',st:'#f472b6'}
+  ];
+  seatFaces.map(f=>{
+    const p2=f.pts.map(Spt);
+    return {...f,p2,depth:p2.reduce((a,q)=>a+q[2],0)/p2.length};
+  }).sort((a,b)=>a.depth-b.depth).forEach(f=>drawPoly3D(ctx,f.p2,f.fill,f.st,1.5));
+
+  const sFront=Spt([0,0.50,0.12]);
+  ctx.fillStyle='#34d399';ctx.font='700 10.5px system-ui';ctx.textAlign='center';
+  ctx.fillText('▲ 前方',sFront[0],sFront[1]);
+
+  ctx.fillStyle='rgba(148,163,184,.75)';ctx.font='600 10px Consolas,monospace';ctx.textAlign='left';
+  ctx.fillText('3组V形支点: 0·1 / 2·3 / 4·5',10,18);
+
+  const maxAbs=Math.max(...cur.map(Math.abs));
+  const outLim=cur.some(v=>v>top||v<bot);
+  const sb=$('seatState');
+  sb.textContent=outLim?'⚠ 有缸超出软限位':maxAbs<1.5?'● 六缸中位就绪':`● 动态运行（峰值 ${maxAbs.toFixed(1)}mm）`;
+  sb.className='car-badge'+(outLim?' bad':maxAbs>top*0.8?' warn':'');
+  for(let i=0;i<6;i++){
+    const v=cur[i], frac=clamp(Math.abs(v)/95,0,1)*50, el=$('sb'+i);
+    el.style.left=(v<0?50-frac:50)+'%'; el.style.width=frac+'%';
+    el.style.background=(v>top||v<bot)?'var(--bad)':COLORS[i];
+    const sv=$('sv'+i);
+    sv.textContent=(v>=0?'+':'')+v.toFixed(1)+'mm';
+    sv.style.color=(v>top||v<bot)?'var(--bad)':'var(--txt)';
+  }
 }
 
 /* ======================= 连接 / 演示 ======================= */
